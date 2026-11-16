@@ -16,6 +16,12 @@ import (
 // discoveryTimeout bounds container discovery so that a hung CRI call does not block scrapes indefinitely.
 const discoveryTimeout = 10 * time.Second
 
+// Unit conversion factors for kernel time values.
+const (
+	microsecondsToSeconds = 0.000001
+	nanosecondsToSeconds  = 0.000000001
+)
+
 // Collector implements prometheus.Collector. Metrics are read on each scrape and
 // sent as const metrics, so a scrape always sees one complete and current collection.
 type Collector struct {
@@ -62,6 +68,9 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 
 		// Collect per-process I/O metrics
 		c.collectProcIoMetrics(ch, container)
+
+		// Collect per-thread CPU scheduling metrics
+		c.collectThreadMetrics(ch, container)
 
 		// Collect disk metrics
 		c.collectDiskMetrics(ch, container)
@@ -122,6 +131,24 @@ func (c *Collector) collectCgroupMetrics(ch chan<- prometheus.Metric, container 
 	}
 
 	slog.Debug("Collected cgroup metrics", "namespace", container.Namespace, "pod", container.Pod, "container", container.Container)
+
+	// CPU pressure (PSI). Missing if the kernel has no PSI support or it is disabled with psi=0.
+	if pressure, err := cgroup.ReadPressureTotals("cpu.pressure"); err != nil {
+		slog.Debug("Failed to read cpu.pressure", "container", container.Container, "error", err)
+	} else {
+		labels := []string{container.Namespace, container.Pod, container.Container}
+		ch <- prometheus.MustNewConstMetric(CgroupCpuPressureSome, prometheus.CounterValue, float64(pressure.Some)*microsecondsToSeconds, labels...)
+		if pressure.HasFull {
+			ch <- prometheus.MustNewConstMetric(CgroupCpuPressureFull, prometheus.CounterValue, float64(pressure.Full)*microsecondsToSeconds, labels...)
+		}
+	}
+
+	// Effective cpuset. Missing if the cpuset controller is not enabled for the cgroup.
+	if cpus, err := cgroup.ReadString("cpuset.cpus.effective"); err != nil {
+		slog.Debug("Failed to read cpuset.cpus.effective", "container", container.Container, "error", err)
+	} else {
+		gauge(ch, CgroupCpusetCpusEffective, 1, container.Namespace, container.Pod, container.Container, cpus)
+	}
 
 	// Collect io.stat metrics using the same cgroup
 	stats, err := cgroup.ReadIoStat()
@@ -242,6 +269,31 @@ func (c *Collector) collectProcIoMetrics(ch chan<- prometheus.Metric, container 
 		gauge(ch, ProcessIoWriteBytes, float64(procIO.WriteBytes), labels...)
 
 		slog.Debug("Collected proc io metrics", "namespace", container.Namespace, "pod", container.Pod, "container", container.Container, "pid", proc.PID)
+	}
+}
+
+func (c *Collector) collectThreadMetrics(ch chan<- prometheus.Metric, container Container) {
+	if len(container.ThreadPatterns) == 0 || len(container.PIDs) == 0 {
+		return
+	}
+
+	for _, proc := range container.PIDs {
+		threads, err := ReadThreadStats(c.config.Paths.Proc, proc.PID, container.ThreadPatterns)
+		if err != nil {
+			slog.Debug("Failed to read thread stats", "pid", proc.PID, "error", err)
+			continue
+		}
+
+		for name, stats := range threads {
+			labels := []string{container.Namespace, container.Pod, container.Container, strconv.Itoa(proc.PID), strconv.Itoa(proc.NSPID), proc.Comm, name}
+			ch <- prometheus.MustNewConstMetric(ProcessThreadCpuSeconds, prometheus.CounterValue, float64(stats.RunNs)*nanosecondsToSeconds, labels...)
+			ch <- prometheus.MustNewConstMetric(ProcessThreadCpuWaitSeconds, prometheus.CounterValue, float64(stats.WaitNs)*nanosecondsToSeconds, labels...)
+			if stats.HasMigrations {
+				ch <- prometheus.MustNewConstMetric(ProcessThreadCpuMigrations, prometheus.CounterValue, float64(stats.Migrations), labels...)
+			}
+		}
+
+		slog.Debug("Collected thread metrics", "namespace", container.Namespace, "pod", container.Pod, "container", container.Container, "pid", proc.PID, "threads", len(threads))
 	}
 }
 

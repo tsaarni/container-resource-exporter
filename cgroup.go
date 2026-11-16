@@ -127,3 +127,73 @@ func (c *CGroup) ReadIntegerField(fileName, field string) (int, error) {
 	slog.Debug("Cgroup file field not found", "file", fileName, "field", field)
 	return 0, fmt.Errorf("field %s not found in file %s", field, fileName)
 }
+
+// PressureTotals holds the cumulative stall times from a cgroup pressure (PSI) file, in microseconds.
+type PressureTotals struct {
+	Some    uint64
+	Full    uint64
+	HasFull bool // The "full" line is missing for CPU on kernels older than 5.13.
+}
+
+// ReadPressureTotals reads the "total" values from a cgroup pressure file such as cpu.pressure.
+// Format:
+//
+//	some avg10=0.00 avg60=0.00 avg300=0.00 total=551877203
+//	full avg10=0.00 avg60=0.00 avg300=0.00 total=354775582
+func (c *CGroup) ReadPressureTotals(fileName string) (*PressureTotals, error) {
+	slog.Debug("Reading cgroup file", "path", filepath.Join(c.path, fileName))
+	rawData, err := os.ReadFile(filepath.Join(c.path, fileName))
+	if err != nil {
+		return nil, err
+	}
+
+	var totals PressureTotals
+	var hasSome bool
+	for _, line := range strings.Split(string(rawData), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+
+		var total uint64
+		var found bool
+		for _, field := range fields[1:] {
+			if value, ok := strings.CutPrefix(field, "total="); ok {
+				total, err = strconv.ParseUint(value, 10, 64)
+				if err != nil {
+					return nil, fmt.Errorf("invalid total in %s: %w", fileName, err)
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+
+		switch fields[0] {
+		case "some":
+			totals.Some = total
+			hasSome = true
+		case "full":
+			totals.Full = total
+			totals.HasFull = true
+		}
+	}
+
+	if !hasSome {
+		return nil, fmt.Errorf("some line not found in %s", fileName)
+	}
+
+	return &totals, nil
+}
+
+// ReadString reads the content of the specified file within the cgroup directory, with surrounding whitespace removed.
+func (c *CGroup) ReadString(fileName string) (string, error) {
+	slog.Debug("Reading cgroup file", "path", filepath.Join(c.path, fileName))
+	rawData, err := os.ReadFile(filepath.Join(c.path, fileName))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(rawData)), nil
+}

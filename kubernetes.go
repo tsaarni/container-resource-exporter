@@ -27,6 +27,7 @@ type Container struct {
 	PIDs            []ProcessInfo
 	MountpointPaths []string
 	FileMetricPaths []string
+	ThreadPatterns  []string
 }
 
 type ProcessInfo struct {
@@ -102,6 +103,7 @@ func (k *KubernetesClient) DiscoverContainers(ctx context.Context) ([]Container,
 				Container:       containerName,
 				MountpointPaths: k.config.MountpointPaths(namespace, podName, containerName),
 				FileMetricPaths: k.config.FileMetricPaths(namespace, podName, containerName),
+				ThreadPatterns:  k.config.ThreadPatterns(namespace, podName, containerName),
 			})
 		}
 	}

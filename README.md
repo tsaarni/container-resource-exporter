@@ -5,9 +5,10 @@
 A Prometheus-compatible metrics exporter that monitors container resource usage of Kubernetes workloads.
 
 This exporter collects metrics by leveraging:
-- cgroup v2 for CPU, memory, PID limits and usage, and block I/O statistics
+- cgroup v2 for CPU, memory, PID limits and usage, CPU pressure, cpuset, and block I/O statistics
 - `/proc/[pid]/smaps` for per-process memory mapping statistics
 - `/proc/[pid]/io` for per-process I/O statistics
+- `/proc/[pid]/task/[tid]/` for per-thread CPU scheduling statistics
 - `/proc/[pid]/mountinfo` and `statfs` for filesystem disk usage
 - `/proc/[pid]/root` and `stat` for file sizes and disk usage
 
@@ -48,8 +49,9 @@ The `config.yaml` file supports the following options:
 | `filters[].command` | Process command pattern (supports `*` wildcard) <sup>1</sup> | `*` (matches all commands) |
 | `filters[].collect.mountpoints` | Optional list of disk mountpoints inside the container to monitor | — |
 | `filters[].collect.files` | Optional list of file paths inside the container to monitor (supports wildcards like `*` and `**`) | — |
+| `filters[].collect.threads` | Optional list of thread name patterns for per-thread CPU metrics (supports `*` wildcard) <sup>1</sup> | — |
 
-<sup>1</sup> The `command` filter is based on the process name from `/proc/[pid]/comm`, which is limited to the first 15 characters of the executable name.
+<sup>1</sup> The `command` filter is based on the process name from `/proc/[pid]/comm`, which is limited to the first 15 characters of the executable name. Thread names from `/proc/[pid]/task/[tid]/comm` have the same 15 character limit.
 
 For a complete example, see [`examples/example-config.yaml`](examples/example-config.yaml).
 

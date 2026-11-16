@@ -51,3 +51,12 @@ filters:
       mountpoints:
         - "/data"
         - "/cache"
+
+  # Collect per-thread CPU scheduling metrics for Envoy worker threads
+  - namespace: "projectcontour"
+    pod: "envoy-*"
+    container: "envoy"
+    command: "envoy"
+    collect:
+      threads:
+        - "wrk:*"

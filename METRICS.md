@@ -55,6 +55,18 @@ Labels: `namespace`, `pod`, `container`
 
 > **Note:** Quota ÷ period = CPU limit in cores. For example, quota 200000 with period 100000 means a 2-core limit. These values reflect the Kubernetes `resources.limits.cpu` setting.
 
+### CPU Pressure and Cpuset Metrics
+
+Labels: `namespace`, `pod`, `container`, and additionally `cpus` for `cgroup_cpuset_cpus_effective_info`
+
+| Metric Name | Type | Description |
+|---|---|---|
+| `cgroup_cpu_pressure_some_seconds_total` | Counter | Time in seconds during which at least one process in the container was ready to run but had to wait for a CPU (from `cpu.pressure:some`). |
+| `cgroup_cpu_pressure_full_seconds_total` | Counter | Time in seconds during which all processes in the container that had work to do were waiting for a CPU, so the container made no progress (from `cpu.pressure:full`). |
+| `cgroup_cpuset_cpus_effective_info` | Gauge | Always 1. The `cpus` label lists the CPUs the container may run on, for example `2-5` (from `cpuset.cpus.effective`). |
+
+> **Note:** CPU pressure grows both when the node's CPUs are busy with other work and when the container reaches its CPU limit. Compare it with `cgroup_cpu_throttled_seconds_total` to see which. The `cpus` label shows whether the container has CPUs of its own: with the Kubernetes CPU Manager `static` policy, Guaranteed pods that request whole CPUs get CPUs that no other pod uses.
+
 ### PID Metrics
 
 Labels: `namespace`, `pod`, `container`
@@ -136,6 +148,25 @@ Labels: `namespace`, `pod`, `container`, `host_pid`, `ns_pid`, `comm`
 | `process_io_syscw` | Gauge | Total number of write I/O syscalls (from `syscw`). |
 | `process_io_read_bytes` | Gauge | Total bytes that actually resulted in block device I/O for reads (from `read_bytes`). |
 | `process_io_write_bytes` | Gauge | Total bytes that actually resulted in block device I/O for writes (from `write_bytes`). |
+
+## Thread CPU Metrics
+
+These metrics show how the threads of a multi-threaded process use the CPUs, for example whether the worker threads of Envoy get equal CPU time, have to wait for a CPU, or keep moving between CPUs.
+They are read from `/proc/<pid>/task/<tid>/`, using the path configured in `paths.proc` (defaults to `/proc`).
+
+Configured via the optional `filters[].collect.threads` field, a list of thread name patterns.
+The `thread` label is the thread name, at most 15 characters.
+Threads of one process that have the same name are added together into one series.
+
+Labels: `namespace`, `pod`, `container`, `host_pid`, `ns_pid`, `comm`, `thread`
+
+| Metric Name | Type | Description |
+|---|---|---|
+| `process_thread_cpu_seconds_total` | Counter | Time in seconds the thread ran on a CPU (from `schedstat` field 1). |
+| `process_thread_cpu_wait_seconds_total` | Counter | Time in seconds the thread was ready to run but waited for a CPU, including time the container was held back by its CPU limit (from `schedstat` field 2). |
+| `process_thread_cpu_migrations_total` | Counter | Number of times the kernel moved the thread to another CPU. Does not increase for a thread pinned to one CPU (from `sched:se.nr_migrations`). |
+
+> **Note:** Use patterns that match only the threads you need, such as `wrk:*` for Envoy workers, because each matching thread name adds series. If one thread of a same-name group exits, the summed value drops, and `rate()` shows a false spike. `process_thread_cpu_migrations_total` is not available on some older kernels.
 
 ## Disk (Filesystem) Metrics
 

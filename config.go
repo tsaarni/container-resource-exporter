@@ -29,6 +29,7 @@ type PathsConfig struct {
 type CollectConfig struct {
 	Mountpoints []string `yaml:"mountpoints"`
 	Files       []string `yaml:"files"`
+	Threads     []string `yaml:"threads"`
 }
 
 type ContainerFilter struct {
@@ -114,6 +115,10 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("at least one container filter is required")
 	}
 
+	if err := c.validatePatterns(); err != nil {
+		return err
+	}
+
 	// Validate that paths exist.
 	for _, path := range []struct {
 		name string
@@ -131,6 +136,31 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+// validatePatterns checks that the name patterns in all filters are well-formed.
+// matchPattern ignores errors, so a malformed pattern would otherwise silently match nothing.
+func (c *Config) validatePatterns() error {
+	for i, filter := range c.Filters {
+		fields := []struct {
+			name     string
+			patterns []string
+		}{
+			{"namespace", []string{filter.Namespace}},
+			{"pod", []string{filter.Pod}},
+			{"container", []string{filter.Container}},
+			{"command", []string{filter.Command}},
+			{"collect.threads", filter.Collect.Threads},
+		}
+		for _, field := range fields {
+			for _, pattern := range field.patterns {
+				if _, err := filepath.Match(pattern, ""); err != nil {
+					return fmt.Errorf("filters[%d].%s: invalid pattern %q: %w", i, field.name, pattern, err)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -170,6 +200,19 @@ func (c *Config) MountpointPaths(namespace, pod, container string) []string {
 		}
 	}
 	return paths
+}
+
+// ThreadPatterns returns the combined thread name patterns from all filters matching a container.
+func (c *Config) ThreadPatterns(namespace, pod, container string) []string {
+	var patterns []string
+	for _, filter := range c.Filters {
+		if matchPattern(filter.Namespace, namespace) &&
+			matchPattern(filter.Pod, pod) &&
+			matchPattern(filter.Container, container) {
+			patterns = append(patterns, filter.Collect.Threads...)
+		}
+	}
+	return patterns
 }
 
 // MatchesProcess checks if a process command matches the command filter for the given container.

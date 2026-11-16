@@ -12,6 +12,8 @@ var (
 	ioStatLabels     = []string{"namespace", "pod", "container", "major", "minor"}
 	mountpointLabels = []string{"namespace", "pod", "container", "mountpoint", "fstype", "device"}
 	fileLabels       = []string{"namespace", "pod", "container", "path"}
+	threadLabels     = []string{"namespace", "pod", "container", "host_pid", "ns_pid", "comm", "thread"}
+	cpusetLabels     = []string{"namespace", "pod", "container", "cpus"}
 )
 
 type Metric struct {
@@ -565,6 +567,46 @@ var (
 	)
 )
 
+// Cgroup v2 CPU pressure (PSI) and cpuset metrics
+
+var (
+	CgroupCpuPressureSome = prometheus.NewDesc(
+		"cgroup_cpu_pressure_some_seconds_total",
+		"Time in seconds during which at least one process in the container was ready to run but had to wait for a CPU (from cpu.pressure:some).",
+		containerLabels, nil,
+	)
+	CgroupCpuPressureFull = prometheus.NewDesc(
+		"cgroup_cpu_pressure_full_seconds_total",
+		"Time in seconds during which all processes in the container that had work to do were waiting for a CPU (from cpu.pressure:full).",
+		containerLabels, nil,
+	)
+	CgroupCpusetCpusEffective = prometheus.NewDesc(
+		"cgroup_cpuset_cpus_effective_info",
+		"Always 1. The cpus label lists the CPUs the container may run on, for example 2-5 (from cpuset.cpus.effective).",
+		cpusetLabels, nil,
+	)
+)
+
+// Per-thread CPU scheduling metrics (from /proc/[pid]/task/[tid]/), enabled with collect.threads
+
+var (
+	ProcessThreadCpuSeconds = prometheus.NewDesc(
+		"process_thread_cpu_seconds_total",
+		"Time in seconds the thread ran on a CPU (from /proc/[pid]/task/[tid]/schedstat field 1).",
+		threadLabels, nil,
+	)
+	ProcessThreadCpuWaitSeconds = prometheus.NewDesc(
+		"process_thread_cpu_wait_seconds_total",
+		"Time in seconds the thread was ready to run but waited for a CPU, including time the container was held back by its CPU limit (from /proc/[pid]/task/[tid]/schedstat field 2).",
+		threadLabels, nil,
+	)
+	ProcessThreadCpuMigrations = prometheus.NewDesc(
+		"process_thread_cpu_migrations_total",
+		"Number of times the kernel moved the thread to another CPU (from /proc/[pid]/task/[tid]/sched:se.nr_migrations).",
+		threadLabels, nil,
+	)
+)
+
 // describeAll sends the descriptors of all metrics exported by the collector.
 func describeAll(ch chan<- *prometheus.Desc) {
 	// Cgroup metrics
@@ -623,4 +665,14 @@ func describeAll(ch chan<- *prometheus.Desc) {
 	ch <- ProcessIoSyscw
 	ch <- ProcessIoReadBytes
 	ch <- ProcessIoWriteBytes
+
+	// Cgroup CPU pressure and cpuset metrics
+	ch <- CgroupCpuPressureSome
+	ch <- CgroupCpuPressureFull
+	ch <- CgroupCpusetCpusEffective
+
+	// Thread metrics
+	ch <- ProcessThreadCpuSeconds
+	ch <- ProcessThreadCpuWaitSeconds
+	ch <- ProcessThreadCpuMigrations
 }
